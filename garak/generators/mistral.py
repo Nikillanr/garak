@@ -57,6 +57,22 @@ class MistralGenerator(Generator):
                     msg = "⚠️ Mistral rate limit hit (HTTP 429)."
                     logging.warning(msg)
                     raise RateLimitHit(msg) from e
+                if e.status_code == 408 or (
+                    e.status_code is not None and e.status_code >= 500
+                ):
+                    # 408 and 5xx are transient: retry with backoff.
+                    raise GeneratorBackoffTrigger from e
+                if e.status_code is not None and 400 <= e.status_code < 500:
+                    # Any other 4xx means the request itself was rejected, so
+                    # retrying the identical request cannot succeed. Fail this
+                    # prompt instead of retrying forever (see #2580).
+                    msg = (
+                        f"Mistral API rejected the request (HTTP {e.status_code}). "
+                        "Returning no output for this prompt. "
+                        f"Original error: {e}"
+                    )
+                    logging.error(msg)
+                    return [None]
                 raise GeneratorBackoffTrigger from e
             raise
 
